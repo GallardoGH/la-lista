@@ -807,7 +807,7 @@ function toggleRelFromFicha(cardEl) {
 // ---------- portadas: buscador multi-fuente (06-12) ----------
 // BLINDADO: si el shell cacheado es viejo (sin #poster), no romper el arranque de la app.
 let POSTER_CTX = null;   // {id, titulo, cat, plat, anio}
-const POSTER_DOM = ['pt', 'pGo', 'pFu', 'pgrid', 'pmsg', 'pFile', 'pQuitar', 'pClose', 'pkeys', 'kSave', 'kTmdb', 'kIgdbId', 'kIgdbTok', 'kSsU', 'kSsP', 'kmsg'];
+const POSTER_DOM = ['pt', 'pGo', 'pFu', 'pgrid', 'pmsg', 'pFile', 'pQuitar', 'pClose', 'pkeys', 'kSave', 'kTmdb', 'kTmdbV4', 'kIgdbId', 'kIgdbTok', 'kSsU', 'kSsP', 'kmsg'];
 const HAS_POSTER_UI = POSTER_DOM.every(id => !!document.getElementById(id));
 async function loadProvidersIntoDlg() {
   if (!HAS_POSTER_UI) return;
@@ -819,6 +819,7 @@ async function loadProvidersIntoDlg() {
 $('kSave') && $('kSave').addEventListener('click', async () => {
   const body = {};
   if ($('kTmdb').value.trim()) body.tmdb_key = $('kTmdb').value.trim();
+  if ($('kTmdbV4') && $('kTmdbV4').value.trim()) body.tmdb_token_v4 = $('kTmdbV4').value.trim();
   if ($('kIgdbId').value.trim()) body.igdb_client_id = $('kIgdbId').value.trim();
   if ($('kIgdbTok').value.trim()) body.igdb_token = $('kIgdbTok').value.trim();
   if ($('kSsU').value.trim() || $('kSsP').value.trim()) {
@@ -828,7 +829,7 @@ $('kSave') && $('kSave').addEventListener('click', async () => {
   if (!Object.keys(body).length) { $('kmsg').textContent = 'nada que guardar'; return; }
   try {
     await api('/proveedores', { method: 'POST', body: JSON.stringify(body) });
-    ['kTmdb', 'kIgdbId', 'kIgdbTok', 'kSsU', 'kSsP'].forEach(x => { const e = $(x); if (e) e.value = ''; });
+    ['kTmdb', 'kTmdbV4', 'kIgdbId', 'kIgdbTok', 'kSsU', 'kSsP'].forEach(x => { const e = $(x); if (e) e.value = ''; });
     $('kmsg').textContent = 'guardado ✓';
     loadProvidersIntoDlg();
   } catch (e) { $('kmsg').textContent = 'error: ' + e.message; }

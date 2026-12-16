@@ -764,7 +764,8 @@ def _auto_poster(item_id):
                 # el candidato debe PARECER la obra (16-12: Wikimedia devolvio un
                 # edificio para "Dirty Pair Flash" — primer resultado != correcto):
                 # mismo normalizado, subsecuencia de tokens o Jaccard >= 0.6
-                cands = [normTitulo(cand.get('titulo') or '')] + [normTitulo(a) for a in (cand.get('alias') or [])]
+                cands = [normTitulo(cand.get('titulo') or '')] + \
+                        [normTitulo(a) for a in (cand.get('alias') or []) if isinstance(a, str)]
                 ok_cand = False
                 for ct in cands:
                     if not ct:
@@ -1175,17 +1176,21 @@ def search_openlibrary(q, cat, anio, prov):
 
 
 def search_tmdb(q, cat, anio, prov):
-    key = (prov.get('tmdb') or {}).get('api_key')
-    if not key:
+    tm = prov.get('tmdb') or {}
+    key, tok = tm.get('api_key'), tm.get('token_v4')
+    if not (key or tok):
         return []
     typ = {'Peliculas': 'movie', 'Cortometrajes': 'movie', 'Documentales': 'movie',
            'Series': 'tv', 'Anime': 'tv'}.get(cat)
     if not typ:
         return []
-    pars = {'api_key': key, 'query': q, 'language': 'es-ES', 'include_adult': 'false'}
+    pars = {'query': q, 'language': 'es-ES', 'include_adult': 'false'}
+    if not tok:
+        pars['api_key'] = key
     if anio:
         pars['year' if typ == 'movie' else 'first_air_date_year'] = str(anio)
-    d = _http_json(f'https://api.themoviedb.org/3/search/{typ}?' + urllib.parse.urlencode(pars))
+    hdr = {'Authorization': 'Bearer ' + tok} if tok else None
+    d = _http_json(f'https://api.themoviedb.org/3/search/{typ}?' + urllib.parse.urlencode(pars), headers=hdr)
     out = []
     for r in (d.get('results') or [])[:6]:
         pp = r.get('poster_path')
@@ -1209,7 +1214,8 @@ def search_igdb(q, prov):
     if not cid or not tok:
         return []
     safe = q[:60].replace('"', '').replace(';', '')
-    body = (f'fields name, alternative_name, first_release_date, covers.image_id; '
+    # IGDB 2026: `covers` (lista) paso a `cover` (objeto) y `alternative_name` a `alternative_names`
+    body = (f'fields name, alternative_names, first_release_date, cover.image_id, cover.url; '
             f'search "{safe}"; limit 6;').encode()
     try:
         d = _http_json('https://api.igdb.com/v4/games/', data=body, headers={
@@ -1219,20 +1225,27 @@ def search_igdb(q, prov):
     import datetime
     out = []
     for g in (d if isinstance(d, list) else []):
-        cov = g.get('covers')
+        cov = g.get('cover') or g.get('covers')
         if isinstance(cov, list):
             cov = cov[0] if cov else {}
+        if isinstance(cov, int):
+            cov = {}
         iid = (cov or {}).get('image_id')
         if not iid:
             continue
         y = ''
         if g.get('first_release_date'):
             y = str(datetime.datetime.utcfromtimestamp(g['first_release_date']).year)
-        url = f'https://images.igdb.com/igdb/image/upload/t_cover_big/{iid}.png'
+        curl = (cov or {}).get('url') or ''
+        if curl.startswith('//'):
+            url = 'https:' + curl.replace('t_thumb', 't_cover_big')
+        else:
+            url = f'https://images.igdb.com/igdb/image/upload/t_cover_big/{iid}.png'
         names = [g.get('name') or q]
-        alt = g.get('alternative_name') or ''
+        # alternative_names son IDs de registro, NO nombres: filtrar solo cadenas
+        alts = [x for x in (g.get('alternative_names') or []) if isinstance(x, str)]
         out.append({'fuente': 'igdb', 'id_prov': str(g.get('id')), 'titulo': names[0],
-                    'alias': [alt] if alt else [], 'extra': '', 'anio': y,
+                    'alias': alts[:1], 'extra': '', 'anio': y,
                     'url': url, 'alts': [url]})
     return out
 
@@ -1241,13 +1254,15 @@ def search_igdb(q, prov):
 def api_proveedores(x_la_lista_token: str | None = Header(default=None)):
     check_token(x_la_lista_token)
     p = load_providers()
-    return {'tmdb': bool((p.get('tmdb') or {}).get('api_key')),
+    tm = p.get('tmdb') or {}
+    return {'tmdb': bool(tm.get('api_key') or tm.get('token_v4')),
             'igdb': bool((p.get('igdb') or {}).get('client_id') and (p.get('igdb') or {}).get('access_token')),
             'screenscraper': bool((p.get('screenscraper') or {}).get('ssid'))}
 
 
 class ProvIn(BaseModel):
     tmdb_key: str | None = None
+    tmdb_token_v4: str | None = None   # token de aplicacion v4 (leer); manda sobre la v3 si existe
     igdb_client_id: str | None = None
     igdb_token: str | None = None
     ss_ssid: str | None = None
@@ -1265,6 +1280,8 @@ def api_set_proveedores(body: ProvIn, x_la_lista_token: str | None = Header(defa
         pass
     if body.tmdb_key is not None:
         p.setdefault('tmdb', {})['api_key'] = body.tmdb_key.strip() or None
+    if body.tmdb_token_v4 is not None:
+        p.setdefault('tmdb', {})['token_v4'] = body.tmdb_token_v4.strip() or None
     if body.igdb_client_id is not None or body.igdb_token is not None:
         ig = p.setdefault('igdb', {})
         if body.igdb_client_id is not None:

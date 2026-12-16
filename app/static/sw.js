@@ -1,7 +1,7 @@
 // SW: shell network-first (siempre fresco al haber red), cache como respaldo offline.
 // Evita que cambios de app.js/index.html tarden dos aperturas en verse.
 const SHELL = ['.', 'app.js', 'manifest.webmanifest'];
-const CACHE = 'la-lista-v36';
+const CACHE = 'la-lista-v37';
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)));
   self.skipWaiting();
