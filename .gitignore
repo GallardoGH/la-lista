@@ -1,0 +1,15 @@
+# datos y secretos locales: NUNCA al repo
+*.db
+*.db-wal
+*.db-shm
+*.lastsync
+*.sync-status.json
+*.sync.lock
+providers.json
+smb-cred*
+.env
+backup/
+posters/
+__pycache__/
+*.pyc
+.DS_Store
