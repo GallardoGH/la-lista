@@ -66,6 +66,7 @@ app = FastAPI(title='La lista API', version='0.2-f1f2')
 def ensure_alias_schema():
     """Tabla aliases idempotente: puede faltar si un pull del USB la perdio (moviles no la exportan)."""
     try:
+        _ensure_database()
         con = get_db()
         con.execute('CREATE TABLE IF NOT EXISTS aliases('
                     'kind TEXT NOT NULL, nombre TEXT NOT NULL COLLATE NOCASE, canon TEXT NOT NULL, '
@@ -73,6 +74,7 @@ def ensure_alias_schema():
         for alias, canon in PLAT_ALIASES.items():
             con.execute('INSERT OR IGNORE INTO aliases(kind,nombre,canon) VALUES(?,?,?)',
                         ('plataforma', alias, canon))
+        _ensure_listas(con)
         con.commit()
         con.close()
     except sqlite3.Error:
@@ -146,6 +148,31 @@ def get_db():
     return con
 
 
+def _ensure_database():
+    """17-12 (usuario): la base nace VACIA. Si no existe la DB y hay schema.sql junto al
+    proyecto, la crea con el DDL (0 filas, solo la lista principal). Asi cualquiera que
+    clone el repo arranca sin datos."""
+    if os.path.exists(DB):
+        return
+    schema = None
+    for cand in (os.path.join(ROOT, 'schema.sql'), os.path.join(HERE, 'schema.sql'),
+                 os.path.join(HERE, '..', 'schema.sql')):
+        if os.path.exists(cand):
+            schema = cand
+            break
+    if not schema:
+        return
+    try:
+        con = sqlite3.connect(DB)
+        with open(schema, encoding='utf-8') as f:
+            con.executescript(f.read())
+        con.commit()
+        _ensure_listas(con)
+        con.commit()
+        con.close()
+    except sqlite3.Error:
+        pass
+
 def check_token(x_la_lista_token: str | None):
     if TOKEN and x_la_lista_token != TOKEN:
         raise HTTPException(401, 'token invalido')
@@ -180,6 +207,53 @@ def touch_sync():
         _sync_timer.start()
 
 
+def _ensure_listas(con):
+    """Tabla listas(nombre) idempotente (17-12): lista de listas creadas por el usuario."""
+    try:
+        con.execute('CREATE TABLE IF NOT EXISTS listas('
+                    'nombre TEXT PRIMARY KEY COLLATE NOCASE, '
+                    "creada TEXT NOT NULL DEFAULT (datetime('now')))")
+    except sqlite3.Error:
+        pass
+    try:
+        con.execute("INSERT OR IGNORE INTO listas(nombre) VALUES(?)", (LISTA_PRINCIPAL,))
+    except sqlite3.Error:
+        pass
+
+
+def listas_de(con):
+    """Listas visibles: la principal + las de la tabla + las que tengan datos."""
+    out = [LISTA_PRINCIPAL]
+    try:
+        for r in con.execute('SELECT nombre FROM listas ORDER BY nombre'):
+            n = r['nombre'] if isinstance(r, sqlite3.Row) else r[0]
+            if n and n not in out:
+                out.append(n)
+    except sqlite3.Error:
+        pass
+    try:
+        for r in con.execute('SELECT DISTINCT lista FROM items'):
+            n = r[0]
+            if n and n not in out:
+                out.append(n)
+    except sqlite3.Error:
+        pass
+    return out
+
+
+def lista_valida(con, lista):
+    """Devuelve la lista pedida si existe (o la principal si viene vacia/desconocida)."""
+    if not lista:
+        return LISTA_PRINCIPAL
+    try:
+        for n in listas_de(con):
+            if n.lower() == str(lista).strip().lower():
+                return n
+    except sqlite3.Error:
+        pass
+    return None
+
+
 def today():
     con = get_db()
     d = con.execute("SELECT date('now','localtime') d").fetchone()['d']
@@ -187,7 +261,9 @@ def today():
     return d
 
 
-LISTAS = ['La Lista', 'Musica']
+LISTA_PRINCIPAL = 'La Lista'
+# 17-12 (usuario): las listas las crea el usuario; solo la principal es fija. Este es el
+# nombre historico que tenia la app de usuario; se conserva solo en los textos de ayuda.
 
 
 class ItemNew(BaseModel):
@@ -233,8 +309,9 @@ def health():
     con = get_db()
     n = con.execute('SELECT COUNT(*) c FROM items').fetchone()['c']
     por = {r[0]: r[1] for r in con.execute('SELECT lista, COUNT(*) FROM items GROUP BY lista')}
+    lst = listas_de(con)
     con.close()
-    return {'ok': True, 'items': n, 'por_lista': por, 'listas': LISTAS, 'db': DB, 'version': app.version}
+    return {'ok': True, 'items': n, 'por_lista': por, 'listas': lst, 'db': DB, 'version': app.version}
 
 
 @app.get('/api/facets')
@@ -258,8 +335,10 @@ def facets(x_la_lista_token: str | None = Header(default=None)):
     except sqlite3.Error:
         aliases = dict(PLAT_ALIASES)
     con.close()
+    lsts = listas_de(con)
     return {'categorias': CATS, 'prioridades': PRIOS, 'estados': ESTADOS, 'plataformas': plats,
-            'generos': gens, 'generos_cat': gens_cat, 'disponibles': disps, 'aliases': aliases, 'add_tags': ADD_TAGS}
+            'generos': gens, 'generos_cat': gens_cat, 'disponibles': disps, 'aliases': aliases,
+            'add_tags': ADD_TAGS, 'listas': lsts, 'lista_principal': LISTA_PRINCIPAL}
 
 
 def norm_plat(con, val):
@@ -568,6 +647,62 @@ def familias(x_la_lista_token: str | None = Header(default=None)):
     return {'total': len(fams), 'familias': fams}
 
 
+class ListaNew(BaseModel):
+    nombre: str
+
+
+@app.get('/api/listas')
+def api_listas(x_la_lista_token: str | None = Header(default=None)):
+    check_token(x_la_lista_token)
+    con = get_db()
+    _ensure_listas(con)
+    out = listas_de(con)
+    por = {r[0]: r[1] for r in con.execute('SELECT lista, COUNT(*) FROM items GROUP BY lista')}
+    con.close()
+    return {'listas': out, 'principal': LISTA_PRINCIPAL, 'por_lista': por}
+
+
+@app.post('/api/listas')
+def api_lista_add(body: ListaNew, x_la_lista_token: str | None = Header(default=None)):
+    check_token(x_la_lista_token)
+    nombre = (body.nombre or '').strip()
+    if not nombre or len(nombre) > 60 or '\n' in nombre or '\r' in nombre:
+        raise HTTPException(422, 'nombre invalido')
+    con = get_db()
+    _ensure_listas(con)
+    ya = con.execute('SELECT nombre FROM listas WHERE nombre=? COLLATE NOCASE', (nombre,)).fetchone()
+    if ya:
+        con.close(); raise HTTPException(409, 'ya existe esa lista')
+    con.execute('INSERT INTO listas(nombre) VALUES(?)', (nombre,))
+    con.commit()
+    out = listas_de(con)
+    con.close()
+    touch_sync()
+    return {'ok': True, 'nombre': nombre, 'listas': out}
+
+
+@app.delete('/api/listas/{nombre}')
+def api_lista_del(nombre: str, x_la_lista_token: str | None = Header(default=None)):
+    check_token(x_la_lista_token)
+    con = get_db()
+    _ensure_listas(con)
+    fila = con.execute('SELECT nombre FROM listas WHERE nombre=? COLLATE NOCASE', (nombre,)).fetchone()
+    real = fila['nombre'] if fila else None
+    if real is None:
+        con.close(); raise HTTPException(404, 'no existe esa lista')
+    if real.lower() == LISTA_PRINCIPAL.lower():
+        con.close(); raise HTTPException(422, 'la lista principal no se puede borrar')
+    n = con.execute('SELECT COUNT(*) c FROM items WHERE lista=?', (real,)).fetchone()['c']
+    if n:
+        con.close(); raise HTTPException(422, f'la lista tiene {n} entradas; vaciala o cambialas de lista antes')
+    con.execute('DELETE FROM listas WHERE nombre=?', (real,))
+    con.commit()
+    out = listas_de(con)
+    con.close()
+    touch_sync()
+    return {'ok': True, 'listas': out}
+
+
 @app.get('/api/items')
 def items(
     q: str = Query('', max_length=200),
@@ -590,8 +725,10 @@ def items(
     check_token(x_la_lista_token)
     con = get_db()
     where, params = [], []
-    if lista in LISTAS:
+    if lista in listas_de(con):
         where.append('i.lista = ?'); params.append(lista)
+    elif lista:
+        where.append('i.lista = ?'); params.append(lista)   # lista de usuario (17-12)
     if q:
         like = f'%{q}%'
         where.append("(EXISTS (SELECT 1 FROM item_titles t WHERE t.item_id = i.id AND t.titulo LIKE ?) "
@@ -658,7 +795,7 @@ def api_similar(q: str = Query(''), lista: str = Query('La Lista'),
                 exclude: int = Query(0), x_la_lista_token: str | None = Header(default=None)):
     check_token(x_la_lista_token)
     con = get_db()
-    out = similar_titles(con, q, lista if lista in LISTAS else 'La Lista', exclude or None)
+    out = similar_titles(con, q, lista if lista in listas_de(con) else LISTA_PRINCIPAL, exclude or None)
     con.close()
     return {'similar': [{'id': s[0], 'categoria': s[1], 'titulo': s[2], 'motivo': s[3]} for s in out]}
 
@@ -682,8 +819,14 @@ def create_item(body: ItemNew, x_la_lista_token: str | None = Header(default=Non
             cats.append(c)
     if len(cats) > 10:
         raise HTTPException(422, 'demasiadas categorias (>10)')
-    lista = body.lista if body.lista in LISTAS else 'La Lista'
     con = get_db()
+    _ensure_listas(con)
+    lista = (body.lista or '').strip() or LISTA_PRINCIPAL
+    if lista not in listas_de(con):
+        if len(lista) > 60 or not re.match(r"^[^\r\n]{1,60}$", lista):
+            con.close(); raise HTTPException(422, 'nombre de lista invalido')
+        con.execute('INSERT OR IGNORE INTO listas(nombre) VALUES(?)', (lista,))
+        con.commit()
     dup = con.execute('SELECT t.item_id FROM item_titles t JOIN items i ON i.id=t.item_id '
                       'WHERE t.titulo = ? COLLATE NOCASE AND i.lista = ?', (titulo, lista)).fetchone()
     if dup:
@@ -957,8 +1100,8 @@ def patch_item(item_id: int, body: ItemPatch, x_la_lista_token: str | None = Hea
         upd.append('director=?'); params.append((body.director or '').strip() or None)
     if 'disponible' in body.model_fields_set:
         upd.append('disponible=?'); params.append((body.disponible or '').strip() or None)
-    if body.lista is not None and body.lista in LISTAS:
-        upd.append('lista=?'); params.append(body.lista)
+    if body.lista is not None:
+        upd.append('lista=?'); params.append((body.lista or '').strip() or LISTA_PRINCIPAL)
     if body.plataformas is not None:
         plats = [norm_plat(con, p) for p in body.plataformas]
         plats = [p for p in dict.fromkeys(plats) if p][:6]

@@ -203,6 +203,28 @@ def merge_remote(up):
                     con.execute('INSERT OR IGNORE INTO generos(item_id,genero,origen) VALUES(?,?,?)', r)
         except sqlite3.Error:
             pass
+        # listas de usuario (17-12): viajan como cualquier dato. respetan el borrado: si la
+        # base la tenia y aqui ya no (borrada en local), no se resucita desde el remoto.
+        try:
+            con.execute('CREATE TABLE IF NOT EXISTS listas('
+                        'nombre TEXT PRIMARY KEY COLLATE NOCASE, '
+                        "creada TEXT NOT NULL DEFAULT (datetime('now')))")
+            try:
+                bl = {str(r[0]).strip() for r in base.execute('SELECT nombre FROM listas') if r[0]}
+            except sqlite3.Error:
+                bl = set()
+            cl = {str(r[0]).strip() for r in con.execute('SELECT nombre FROM listas') if r[0]}
+            for r in rem.execute('SELECT nombre FROM listas'):
+                n = str(r[0] or '').strip()
+                if not n:
+                    continue
+                if n in cl:
+                    continue
+                if n in bl:
+                    continue   # estaba en base y lo borramos localmente: respetar
+                con.execute('INSERT OR IGNORE INTO listas(nombre) VALUES(?)', (n,))
+        except sqlite3.Error:
+            pass
         con.commit()
         return changed > 0
     finally:

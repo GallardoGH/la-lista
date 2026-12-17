@@ -860,10 +860,8 @@ function openPosterDlg(cardEl) {
   };
   $('pt').value = POSTER_CTX.titulo;
   $('pgrid').innerHTML = '';
-  $('pmsg').textContent = 'Pulsa 🔎 Buscar; toca una imagen para usarla.';
-  $('pkeys').open = false;
+  $('pmsg').textContent = 'Pulsa 🔎 Buscar; toca una imagen para usarla. Tus claves y copias, en ⚙ Ajustes.';
   $('poster').showModal();
-  loadProvidersIntoDlg();
   doPosterSearch();
 }
 async function doPosterSearch() {
@@ -1050,9 +1048,54 @@ function toast(msg) {
   toastT = setTimeout(() => { el.hidden = true; }, 3000);
 }
 
+
+// ---------- listas de usuario (17-12) ----------
+let LISTAS = ['La Lista'], LISTA_PRINCIPAL = 'La Lista';
+function applyListas(lst) {
+  if (!lst || !lst.length) return;
+  LISTAS = lst.slice(); LISTA_PRINCIPAL = LISTAS[0] || LISTA_PRINCIPAL;
+  const cur = $('lst') ? $('lst').value : '';
+  if ($('lst')) {
+    $('lst').innerHTML = LISTAS.map(n => `<option value="${esc(n)}">${n === LISTA_PRINCIPAL ? '📋 ' : '🗂 '}${esc(n)}</option>`).join('');
+    $('lst').value = LISTAS.includes(cur) ? cur : LISTA_PRINCIPAL;
+  }
+  if ($('fl')) {
+    const f = $('fl').value || LISTAS[0];
+    $('fl').innerHTML = LISTAS.map(n => `<option value="${esc(n)}">En: ${esc(n)}</option>`).join('');
+    $('fl').value = LISTAS.includes(f) ? f : LISTAS[0];
+  }
+  renderListasAjustes();
+}
+function renderListasAjustes() {
+  const box = $('ajListaList'); if (!box) return;
+  box.innerHTML = LISTAS.map(n => `
+    <div class="prow" style="gap:8px;align-items:center">
+      <span style="flex:1;font-size:13.5px">${n === LISTA_PRINCIPAL ? '📋 ' : '🗂 '}${esc(n)}${n === LISTA_PRINCIPAL ? ' <span class="meta">(principal)</span>' : ''}</span>
+      ${n === LISTA_PRINCIPAL ? '' : `<button type="button" class="x" data-lstdel="${esc(n)}" style="padding:2px 10px;border-radius:8px">Borrar</button>`}
+    </div>`).join('');
+  box.querySelectorAll('[data-lstdel]').forEach(b => b.addEventListener('click', async () => {
+    const n = b.dataset.lstdel;
+    const msg = $('ajListaMsg'); if (msg) msg.textContent = '...';
+    try {
+      const r = await fetch('api/listas/' + encodeURIComponent(n), { method: 'DELETE' });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.detail || ('http ' + r.status));
+      applyListas(d.listas); toast('Lista borrada: ' + n); if (msg) msg.textContent = '';
+    } catch (e) { if (msg) msg.textContent = e.message; }
+  }));
+}
+async function crearLista(nombre) {
+  const r = await fetch('api/listas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nombre }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.detail || ('http ' + r.status));
+  applyListas(d.listas);
+  return d.nombre;
+}
+
 // ---------- arranque ----------
 (async () => {
   FACETS = await (await fetch('api/facets')).json();
+  applyListas(FACETS.listas || ['La Lista']);
   $('cat').insertAdjacentHTML('beforeend', FACETS.categorias.map(c => `<option>${esc(c)}</option>`).join(''));
   $('pri').insertAdjacentHTML('beforeend', FACETS.prioridades.map(c => `<option>${esc(c)}</option>`).join(''));
   $('fc').innerHTML = '<option value="" selected disabled>— Categoría * —</option>' + FACETS.categorias.map(c => `<option>${esc(c)}</option>`).join('');
@@ -1074,3 +1117,19 @@ function toast(msg) {
 })();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+// ---------- listas de usuario: botones (17-12) ----------
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest('#lstNew'); if (!b) return;
+  const nombre = prompt('Nombre de la lista nueva:');
+  if (!nombre || !nombre.trim()) return;
+  crearLista(nombre.trim()).then(n => { toast('Lista creada: ' + n); load(true); }).catch(e => toast('No se pudo crear: ' + e.message));
+});
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest('#ajListaAdd'); if (!b) return;
+  const inp = $('ajListaNew'); const msg = $('ajListaMsg');
+  const nombre = (inp && inp.value || '').trim();
+  if (!nombre) { if (msg) msg.textContent = 'escribe un nombre'; return; }
+  if (msg) msg.textContent = '...';
+  crearLista(nombre).then(n => { inp.value = ''; if (msg) msg.textContent = 'Lista creada: ' + n; toast('Lista creada: ' + n); }).catch(e => { if (msg) msg.textContent = e.message; });
+});

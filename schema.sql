@@ -104,3 +104,8 @@ CREATE INDEX idx_items_lista_estado ON items(lista, estado);
 CREATE INDEX idx_plat_nombre ON plataformas(plataforma COLLATE NOCASE);
 CREATE INDEX idx_gen_nombre ON generos(genero COLLATE NOCASE);
 CREATE INDEX idx_notif_leido ON notifications(leido, creado DESC);
+-- listas de usuario (17-12): la principal 'La Lista' es fija; las demas las crea el usuario.
+CREATE TABLE listas(
+  nombre TEXT PRIMARY KEY COLLATE NOCASE,
+  creada TEXT NOT NULL DEFAULT (datetime('now'))
+);

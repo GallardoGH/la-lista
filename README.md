@@ -7,6 +7,8 @@ viven donde tú decidas.
 
 ## Qué hace
 
+- **Listas propias**: la principal **La Lista** es fija; crea tantas listas como quieras
+  (selector de lista → botón +, o Ajustes → Listas) y añade cada entrada a la suya.
 - **Alta rápida** con título, categoría (una o varias por obra), prioridad, año,
   autor/director, plataformas y géneros con vocabulario reutilizable.
 - **Estado por entrada**: Pendiente → En curso → Hecho (con fecha automática y
