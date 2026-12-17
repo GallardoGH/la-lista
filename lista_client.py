@@ -111,14 +111,18 @@ def main():
     if not server_ok():
         vpn = vpn_start()
         if vpn:
-            deadline = time.time() + 25
-            while time.time() < deadline and not server_ok():
+            # 17-12 (usuario: "conecta pero tarda"): tras lanzar la VPN, primera espera
+            # corta y luego sondeo cada 0.8 s (antes 1.5 s). Margen total 30 s.
+            time.sleep(0.8)
+            deadline = time.time() + 30       # VPN_WAIT
+            while time.time() < deadline and not server_ok(timeout=1.5):
                 if vpn.poll() is not None:
                     break
-                time.sleep(1.5)
+                time.sleep(0.8)
     if not server_ok(timeout=2.5):
         print('La Lista: el servidor (%s) no responde.' % SERVER)
-        print('Revisa que servidor este encendido (tarea la-lista-server).')
+        print('Si estas fuera de casa, revisa que OpenVPN haya conectado (perfil casa).')
+        print('Si estas en casa, revisa que el servidor este encendido.')
         if vpn:
             vpn_stop(vpn)
         return 2
